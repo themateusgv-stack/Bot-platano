@@ -158,12 +158,14 @@ MENSAJES_PROMO = [
     "🚀 Qaybio se actualiza constantemente, visítanos para ver las novedades."
 ]
 
-ID_CANAL_PROMOCIONES = 1523179944077819984
-ID_CANAL_ANUNCIO_COMPRAS = 122321331111111111
-ID_CANAL_INVITACIONES = 223231322222222222222222
+ID_CANAL_PROMOCIONES = 1522356604186661025
+ID_CANAL_ANUNCIO_COMPRAS = 1529240157188784128
+ID_CANAL_INVITACIONES = 1508947735561371720
 Precio_sorteo = 2000
-ID_canal_LOGS_sorteo = 1111111111
+ID_canal_LOGS_sorteo = 1529242250775892018
 ID_CANAL_PANEL_VOZ = 1537561694325309440
+
+BANNER_URL_PANEL = "https://i.pinimg.com/1200x/16/be/c9/16bec9a832a1b90ca555c363c4837401.jpg"
 
 async def cargar_invitaciones():
     """Cargar todas las invitaciones del caché"""
@@ -185,11 +187,11 @@ async def promocion_diaria():
         embed = discord.Embed(
             title="🌐 ¡Visita Qaybio!",
             description=f"{mensaje_elegido}\n\n"
-                        f"👉 Entra aquí para ganar **50 monedas**: [Ir a Qaybio](https://tiendavirtual-801x.onrender.com/)\n"
+                        f"👉 Entra aquí para ganar **50 monedas**: [Ir a Qaybio](https://qaybio.onrender.com/)\n"
                         f"Escribe el comando `!link` y te enviaré tu enlace único por mensaje privado.",
             color=discord.Color.gold()
         )
-        URL_DEL_BANNER = "https://tiendavirtual-801x.onrender.com/static/imagenes/banner.jpg"
+        URL_DEL_BANNER = "https://qaybio.onrender.com/static/imagenes/banner.jpg"
         embed.set_image(url=URL_DEL_BANNER)
         await canal.send(embed=embed)
 
@@ -305,9 +307,52 @@ class ControlSalaView(discord.ui.View):
         super().__init__(timeout=None)
         self.canal_id = canal_id
 
-    @discord.ui.button(label="Personalizar Sala ✏️", style=discord.ButtonStyle.primary, custom_id="btn_editar_sala_temp")
-    async def abrir_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
+    @discord.ui.button(
+        label="Ajustes generaleas",
+        style=discord.ButtonStyle.secondary,
+        emoji="⚙️",
+        row=0
+    )
+    async def ajustes_generales(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(FormularioEditarSalaModal(canal_id=self.canal_id))
+        
+    @discord.ui.button(
+        label="Administrar Usuarios",
+        style=discord.ButtonStyle.secondary,
+        emoji="🔨",
+        row=1
+    )
+    async def admin_usuarios(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal("🛠️Menú de administradores de usuarios en desarrollo...", ephemeral=True)
+
+    @discord.ui.button(
+        label="Gestionar lista de confiados",
+        style=discord.ButtonStyle.secondary,
+        emoji="👤",
+        row=2
+    )
+    async def lista_confiados(self, interaction: discord.Interaction, button: ui.Button):
+        await interaction.response.send_modal("👥 Gestión de usuarios permitidos en desarrollo...", ephemeral=True)
+
+    @discord.ui.button(
+        label="Reclamar canal sin propietario", 
+        style=discord.ButtonStyle.secondary, 
+        emoji="👑", 
+        row=3
+    )
+    async def reclamar_canal(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_message("👑 Has reclamado la propiedad de esta sala.", ephemeral=True)
+
+    @discord.ui.button(
+        label="Habilitar reproductor de música", 
+        style=discord.ButtonStyle.success, 
+        emoji="🔊", 
+        row=4
+    )
+    async def modo_musica(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_message("🎵 Reproductor de música activado en la sala.", ephemeral=True)
+        
+    
 
 class RegistroSorteoModal(discord.ui.Modal, title="Inscripción del Sorteo Premium"):
     nombre_real = discord.ui.TextInput(
@@ -705,7 +750,7 @@ async def on_ready():
         
 @bot.event
 async def on_member_join(member):
-    ID_DEL_CANAL = 1509365073166991420
+    ID_DEL_CANAL = 1508947735561371720
     ID_DEL_ROL = 1509366583968141412
 
     guild = member.guild
@@ -883,13 +928,27 @@ async def on_voice_state_update(member, before, after):
             # 2. Mover al usuario de inmediato sin sacarlo de voz
             await member.move_to(nueva_sala)
 
-            # 3. Mandar el botón al chat integrado de la propia sala creada
+            fecha_creacion = member.created_at.strftime("%d/%m/%Y")
+            fecha_union = member.joined_at.strftime("%d/%m/%Y %H:%M") if member.joined_at else "Desconocida"
+
             embed = discord.Embed(
-                title="🎙️ ¡Bienvenido a tu sala temporal!",
-                description="Presiona el botón de abajo si quieres cambiar el **Nombre** o el **Estado** del canal.",
-                color=discord.Color.green()
+                title="⚙️ Configuración",
+                color = discord.Color.from_rgb(118, 185,0)
             )
+
+            descripcion_propietario = (
+                f"**PROPIETARIO DEL CANAL**\n\n"
+                f"👤 {member.mention} • `{member.name}`\n\n"
+                f"📅 **Cuenta creada:** `{fecha_creacion}`\n"
+                f"🕒 **Unión:** `{fecha_union}`"
+            )
+
+            embed.description = descripcion_propietario
+            embed.set_thumbnail(url=member.display_avatar.url)
+            embed.set_image(url="https://i.pinimg.com/1200x/16/be/c9/16bec9a832a1b90ca555c363c4837401.jpg")
+
             await nueva_sala.send(embed=embed, view=ControlSalaView(canal_id=nueva_sala.id))
+        
 
         except discord.Forbidden:
             print("❌ Falta permiso 'Mover Miembros' o 'Administrar Canales'.")
@@ -1140,7 +1199,7 @@ async def ver_dinero(ctx, miembro: discord.Member = None):
 async def enviar_enlace_personal(ctx):
     """Envía el link único por privado para que el clic sume monedas a este usuario específico."""
     user_id = ctx.author.id
-    url_monedas = f"https://tiendavirtual-801x.onrender.com/click?user_id={user_id}"
+    url_monedas = f"https://qaybio.onrender.com/={user_id}"
     
     embed = discord.Embed(
         title="🪙 Tu Enlace Personal de Monedas",
@@ -1173,7 +1232,7 @@ async def sala_voz(ctx):
 
 @bot.command()
 async def ticket(ctx):
-    ticket_channel_id = 1509365435831816432
+    ticket_channel_id = 1503799170409168966
     if ctx.channel.id != ticket_channel_id:
         await ctx.send("❌ Usa esto en #ticket-consultas")
         return
