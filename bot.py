@@ -163,9 +163,11 @@ ID_CANAL_ANUNCIO_COMPRAS = 1529240157188784128
 ID_CANAL_INVITACIONES = 1508947735561371720
 Precio_sorteo = 2000
 ID_canal_LOGS_sorteo = 1529242250775892018
-ID_CANAL_PANEL_VOZ = 1537561694325309440
 
-BANNER_URL_PANEL = "https://i.pinimg.com/1200x/16/be/c9/16bec9a832a1b90ca555c363c4837401.jpg"
+TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID")
+TWITCH_CLIENT_SECRET = os.getenv("TWITCH_CLIENT_SECRET")
+TWITCH_CANAL = os.getenv("TWITCH_CANAL", "").strip().lower()
+ID_CANAL_TWITCH = int(os.getenv("ID_CANAL_TWITCH", "0"))
 
 async def cargar_invitaciones():
     """Cargar todas las invitaciones del caché"""
@@ -181,6 +183,8 @@ async def cargar_invitaciones():
 @tasks.loop(hours=3)
 async def promocion_diaria():
     canal = bot.get_channel(ID_CANAL_PROMOCIONES)
+
+    
     if canal:
         mensaje_elegido = random.choice(MENSAJES_PROMO)
 
@@ -248,111 +252,128 @@ async def recompensa_mensual_autonoma():
         
     conn.close()
 
+_twitch_token = {"valor": None, "expira": 0}
 
+def _twitch_obtener_token():
+    if _twitch_token["valor"] and time.time() < _twitch_token["expira"] - 60:
+        return _twitch_token["valor"]
+    r = requests.post(
+        "https://id.twitch.tv/oauth2/token",
+        data={
+            "client_id": TWITCH_CLIENT_ID,
+            "client_secret": TWITCH_CLIENT_SECRET,
+            "grant_type": "client_credentials",
+        },
+        timeout=10,
+    )
+    r.raise_for_status()
+    datos = r.json()
+    _twitch_token["valor"] = datos["access_token"]
+    _twitch_token["expira"] = time.time() + datos.get("expires_in", 3600)
+    return _twitch_token["valor"]
+
+def _twitch_consultar_directo():
+    for intento in range(2):
+        token = _twitch_obtener_token()
+        r = requests.get(
+            "https://api.twitch.tv/helix/streams",
+            params={"user_login": TWITCH_CANAL},
+            headers={"Client_id": TWITCH_CLIENT_ID, "Authorization": f"Bearer {token}"},
+            timeout=10,
+        )
+        if r.status_code == 401 and intento == 0:
+            _twitch_token["valor"] = None
+            continue
+        r.raise_for_status()
+        datos = r.json().get("data", [])
+        return datos[0] if datos and datos[0].get("type") == "alive" else None
+    return None
+
+def _twitch_leer_ultimo_directo():
+    conn = sqlite3.connect("economia_qaybio.db")
+    cursor = conn.cursor()
+    cursor.execute("CREATE TABLE IF NOT EXIST control_premios (clave TEXT PRIMARY KEY, valor TEXT)")
+    cursor.execute("SELECT valor FROM control_premios Where clave = 'twitch_ultimo_directo'" )
+    fila = cursor.fetchone()
+    conn.close()
+    return fila[0] if fila else None
+
+def _twitch_guardar_ultimo_directo(stream_id):
+    conn = sqlite3.connect("economia_qaybio.db")
+    cursor = conn.cursor()
+    cursor.execute("CREATE TABLE IF NOT EXIST control_premios (clave TEXT PRIMARY KEY, valor TEXT)")
+    cursor.execute(
+        "INSERT INTO control_premios (clave, valor) VALUES 'twitch_ultimo_directo', ?" 
+        "ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
+        (stream_id,),
+        )
+    conn.commit()
+    conn.close()
+
+@tasks.loop(seconds= 60)
+async def revisar_twitch():
+    try:
+        directo = await asyncio.to_thread(_twitch_consultar_directo)
+    except Exception as e:
+        print (f"⚠️ [TWITCH] No se pudo consultar Twitch: {e}")
+        return
+
+    if directo is None:
+        return
+
+    stream_id = str(directo["id"])
+    ultimo = await asyncio.to_thread(_twitch_leer_ultimo_directo)
+    if ultimo == stream_id:
+        return
+
+    canal = bot.get_channel(ID_CANAL_TWITCH)
+    if canal is None:
+        print(f"⚠️ [TWITCH] No encuentro el canal de Discord con ID {ID_CANAL_TWITCH}")
+        return
+
+    nombre = directo.get("user_name", TWITCH_CANAL)
+    url = f"https://www.twitch.tv/{directo.get('user_login', TWITCH_CANAL)}"
+    embed = discord.Embed(
+        title=directo.get("title") or f"{nombre} está en directo",
+        url=url,
+        description=f"🎮 Jugando a **{directo.get('game_name') or 'Just Chatting'}**\n\n👉 [Entra al directo aquí]({url})",
+        color=discord.Color.purple(),
+    )
+    miniatura = directo.get("thumbnail_url", "").replace("{width}", "1280").replace("{height}", "720")
+    if miniatura:
+        embed.set_image(url=f"{miniatura}?t={int(time.time())}")
+
+    try:
+        await canal.send(
+            content=f"@everyone 🔴 ¡**{nombre}** está en directo en Twitch!",
+            embed=embed,
+            allowed_mentions=discord.AllowedMentions(everyone=True),
+        )
+        await asyncio.to_thread(_twitch_guardar_ultimo_directo, stream_id)
+        print(f"📣 [TWITCH] Anuncio enviado para el directo {stream_id}")
+    except discord.Forbidden:
+        print("❌ [TWITCH] Me falta permiso para enviar mensajes o mencionar @everyone en ese canal")
+    except Exception as e:
+        print(f"❌ [TWITCH] Error al enviar el anuncio: {e}")
+
+
+
+@bot.event
+async def on_ready():
+    bot.add_view(TicketConsultaView())
+    bot.add_view(SalaVozView())
+    bot.add_view(SorteoView())
+
+    await cargar_invitaciones()
+
+    print(f"✅ Bot conectado como {bot.user}")
+    
+    if not promocion_diaria.is_running():
+        promocion_diaria.start()
+    if not recompensa_mensual_autonoma.is_running():
+        recompensa_mensual_autonoma.start()
 
 # --- VISTAS Y MODALES (UI) ---
-class FormularioEditarSalaModal(discord.ui.Modal, title="Configurar Sala Temporal"):
-    def __init__(self, canal_id: int):
-        super().__init__(timeout=None)
-        self.canal_id = canal_id
-
-    nombre_input = discord.ui.TextInput(
-        label="Nuevo Nombre del Canal",
-        placeholder="Ej: Bedrock Realms, Charla...",
-        max_length=30,
-        required=True
-    )
-
-    estado_input = discord.ui.TextInput(
-        label="Estado / Descripción (se muestra abajo)",
-        placeholder="Ej: Perú es clave, Solo micro...",
-        max_length=50,
-        required=False
-    )
-
-    async def on_submit(self, interaction: discord.Interaction):
-        # Evita el timeout de 3 segundos
-        await interaction.response.defer(ephemeral=True)
-
-        canal = interaction.guild.get_channel(self.canal_id)
-        if not canal:
-            return await interaction.followup.send("❌ El canal ya no existe.", ephemeral=True)
-
-        nuevo_nombre = f"🔊 {self.nombre_input.value}"
-        nuevo_estado = self.estado_input.value.strip()
-
-        try:
-            # Renombrar canal
-            await canal.edit(name=nuevo_nombre)
-
-            # Editar el estado de voz (descripción)
-            if nuevo_estado:
-                try:
-                    await interaction.client.http.request(
-                        discord.http.Route('PUT', '/channels/{channel_id}/voice-status', channel_id=canal.id),
-                        json={'status': nuevo_estado}
-                    )
-                except Exception as e:
-                    print(f"⚠️ Error al actualizar estado de voz: {e}")
-
-            await interaction.followup.send(f"✅ ¡Canal actualizado a **{nuevo_nombre}**!", ephemeral=True)
-
-        except discord.Forbidden:
-            await interaction.followup.send("❌ El bot no tiene permisos para editar este canal.", ephemeral=True)
-        except Exception as e:
-            await interaction.followup.send(f"❌ Error al editar: `{e}`", ephemeral=True)
-            
-class ControlSalaView(discord.ui.View):
-    def __init__(self, canal_id: int):
-        super().__init__(timeout=None)
-        self.canal_id = canal_id
-
-    @discord.ui.button(
-        label="Ajustes generaleas",
-        style=discord.ButtonStyle.secondary,
-        emoji="⚙️",
-        row=0
-    )
-    async def ajustes_generales(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(FormularioEditarSalaModal(canal_id=self.canal_id))
-        
-    @discord.ui.button(
-        label="Administrar Usuarios",
-        style=discord.ButtonStyle.secondary,
-        emoji="🔨",
-        row=1
-    )
-    async def admin_usuarios(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal("🛠️Menú de administradores de usuarios en desarrollo...", ephemeral=True)
-
-    @discord.ui.button(
-        label="Gestionar lista de confiados",
-        style=discord.ButtonStyle.secondary,
-        emoji="👤",
-        row=2
-    )
-    async def lista_confiados(self, interaction: discord.Interaction, button: ui.Button):
-        await interaction.response.send_modal("👥 Gestión de usuarios permitidos en desarrollo...", ephemeral=True)
-
-    @discord.ui.button(
-        label="Reclamar canal sin propietario", 
-        style=discord.ButtonStyle.secondary, 
-        emoji="👑", 
-        row=3
-    )
-    async def reclamar_canal(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message("👑 Has reclamado la propiedad de esta sala.", ephemeral=True)
-
-    @discord.ui.button(
-        label="Habilitar reproductor de música", 
-        style=discord.ButtonStyle.success, 
-        emoji="🔊", 
-        row=4
-    )
-    async def modo_musica(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message("🎵 Reproductor de música activado en la sala.", ephemeral=True)
-        
-    
 
 class RegistroSorteoModal(discord.ui.Modal, title="Inscripción del Sorteo Premium"):
     nombre_real = discord.ui.TextInput(
@@ -677,81 +698,28 @@ class SalaVozView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="Crear Sala Temporal 🔊", style=discord.ButtonStyle.primary, emoji="➕", custom_id="btn_crear_sala_voz_visual")
+    @discord.ui.button(label="Crear Sala de Voz", style=discord.ButtonStyle.primary, emoji="🔊", custom_id="btn_crear_sala_voz")
     async def crear_sala(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild
-        member = interaction.user
-
-        if not member.voice or not member.voice.channel:
-            return await interaction.response.send_message(
-                "⚠️ **Para crear tu sala debes estar conectado a un canal de voz primero.**\n"
-                "Conéctate a cualquier canal de voz e inténtalo de nuevo para moverte automáticamente.",
-                ephemeral = True
-            )
 
         nombre_canal = f"🔊 Sala de {interaction.user.display_name}"
 
         try:
-            await interaction.response.defer(ephemeral = True)
-
-            categoria_destino = interaction.channel.category if hasattr(interaction.channel, 'category') else None
-            
-            nuevo_canal = await guild.create_voice_channel(
-                name=nombre_canal,
-                category = categoria_destino,
-                reason=f"Sala temporal creada por {member.display_name}"
-            )
+            nuevo_canal = await guild.create_voice_channel(name=nombre_canal)
             salas_dinamicas.append(nuevo_canal.id)
 
-            await member.move_to(nuevo_canal, reason="Movimiento automático a su nueva sala de voz temporal.")
-
-            await interaction.followup.send(
-                f"✅ ¡Hecho! Te he movido obligatoriamente a tu sala: {nuevo_canal.mention}", 
-                ephemeral=True
-            )
+            await interaction.response.send_message(f"✅ Tu sala de voz temporal ha sido creada: {nuevo_canal.mention}\n*Se eliminará automáticamente cuando quede vacía.*", ephemeral=True)
         except discord.Forbidden:
             await interaction.response.send_message("❌ El bot no tiene permisos para crear canales de voz.", ephemeral=True)
         except Exception as e:
             await interaction.response.send_message(f"❌ Ocurrió un error: {e}", ephemeral=True)
 
 # --- EVENTOS DEL BOT ---
-@bot.event
-async def on_ready():
-    bot.add_view(TicketConsultaView())
-    bot.add_view(SalaVozView())
-    bot.add_view(SorteoView())
 
-    await cargar_invitaciones()
-
-    canal_panel = bot.get_channel(ID_CANAL_PANEL_VOZ)
-    if canal_panel:
-        embed_panel = discord.Embed(
-            title = "🔊Central de Sala de Voz temporales",
-            description = "Presiona el botón **Crear Sala Temporal 🔊** de abajo para abrir una sala privada instantánea.\n\n"
-                        "✨ **Reglas automáticas:**\n"
-                        "• Tu sala permanecerá mientras haya usuarios dentro.\n"
-                        "• **Se borrará automáticamente** cuando la última persona se desconecte.",
-            color = discord.Color.blurple()
-        )
-        embed_panel.set_footer(text= "Platano-Bot • Sistema dinámico de Voz")
-
-        try:
-            await canal_panel.send(embed=embed_panel, view=SalaVozView())
-            print(f"✅ Panel de salas de voz publicado en el canal #{canal_panel.name}")
-        except Exception as e:
-            print(f"⚠️ No se pudo enviar el panel de salas de voz: {e}")
-            
-    print(f"✅ Bot conectado como {bot.user}")
-    
-    if not promocion_diaria.is_running():
-        promocion_diaria.start()
-    if not recompensa_mensual_autonoma.is_running():
-        recompensa_mensual_autonoma.start()
-        
 @bot.event
 async def on_member_join(member):
     ID_DEL_CANAL = 1508947735561371720
-    ID_DEL_ROL = 1509366583968141412
+    ID_DEL_ROL = 1503573657950097479
 
     guild = member.guild
     invitador = None
@@ -812,7 +780,7 @@ async def on_member_join(member):
             embed_invite.add_field(name="👤 Invitado por", value=invitador.mention, inline=True)
             embed_invite.add_field(name="🎟️ Código usado", value=f"+10 monedas 🪙 (Total actual: {nuevas_monedas})", inline=False)
             embed_invite.set_thumbnail(url=member.display_avatar.url)
-            embed_invite.set_footer(text="¡Gracias por ayudar a que crezca la comunidad!")
+            embed_invite.set_footer(text="¡Gracias por ayudar a que crezca la comunidad platanera mi bro!")
 
             await canal_invites.send(embed=embed_invite)
     
@@ -830,7 +798,7 @@ async def on_member_join(member):
     if canal_bienvenida:
         try:
             archivo_banner = None
-            for extension in ["banner.png", "banner.jpg", "banner.jpeg"]:
+            for extension in ["banner.png", "banner.jpg", "banner.jpeg", "Banner.jpg"]:
                 if os.path.exists(extension):
                     archivo_banner = extension
                     break
@@ -912,56 +880,17 @@ async def on_invite_delete(invite):
 
 @bot.event
 async def on_voice_state_update(member, before, after):
-    if after.channel and after.channel.id == ID_CANAL_PANEL_VOZ:
-        guild = member.guild
-        categoria = after.channel.category
-        
-        try:
-            # 1. Crear canal inmediatamente
-            nueva_sala = await guild.create_voice_channel(
-                name=f"🔊 Sala de {member.display_name}",
-                category=categoria,
-                reason="Sala de voz temporal"
-            )
-            salas_dinamicas.append(nueva_sala.id)
-
-            # 2. Mover al usuario de inmediato sin sacarlo de voz
-            await member.move_to(nueva_sala)
-
-            fecha_creacion = member.created_at.strftime("%d/%m/%Y")
-            fecha_union = member.joined_at.strftime("%d/%m/%Y %H:%M") if member.joined_at else "Desconocida"
-
-            embed = discord.Embed(
-                title="⚙️ Configuración",
-                color = discord.Color.from_rgb(118, 185,0)
-            )
-
-            descripcion_propietario = (
-                f"**PROPIETARIO DEL CANAL**\n\n"
-                f"👤 {member.mention} • `{member.name}`\n\n"
-                f"📅 **Cuenta creada:** `{fecha_creacion}`\n"
-                f"🕒 **Unión:** `{fecha_union}`"
-            )
-
-            embed.description = descripcion_propietario
-            embed.set_thumbnail(url=member.display_avatar.url)
-            embed.set_image(url="https://i.pinimg.com/1200x/16/be/c9/16bec9a832a1b90ca555c363c4837401.jpg")
-
-            await nueva_sala.send(embed=embed, view=ControlSalaView(canal_id=nueva_sala.id))
-        
-
-        except discord.Forbidden:
-            print("❌ Falta permiso 'Mover Miembros' o 'Administrar Canales'.")
-        except Exception as e:
-            print(f"❌ Error en la creación de la sala: {e}")
-            
-    if before.channel and before.channel.id in salas_dinamicas:
-        if len(before.channel.members) == 0:
-            salas_dinamicas.remove(before.channel.id)
+    if before.channel is not None:
+        canal_previo = before.channel
+        if canal_previo.id in salas_dinamicas and len(canal_previo.members) == 0:
             try:
-                await before.channel.delete(reason="Canal temporal vacío")
+                await canal_previo.delete(reason="Sala dinámica vacía.")
+                salas_dinamicas.remove(canal_previo.id)
+                print(f"🗑️ Sala de voz temporal '{canal_previo.name}' eliminada por quedarse vacía.")
+            except discord.Forbidden:
+                print(f"❌ Sin permisos para eliminar la sala de voz vacía: {canal_previo.name}")
             except Exception as e:
-                print(f"❌ No se pudo eliminar el canal temporal: {e}")
+                print(f"❌ Error al intentar borrar sala dinámica: {e}")
 
 # Manejador Unificado de Mensajes
 @bot.event
@@ -1029,6 +958,9 @@ async def on_message(message):
                 
             conn.commit()
             conn.close()
+            
+
+
             
             try:
                 usuario_discord = await bot.fetch_user(int(user_id))
@@ -1199,7 +1131,7 @@ async def ver_dinero(ctx, miembro: discord.Member = None):
 async def enviar_enlace_personal(ctx):
     """Envía el link único por privado para que el clic sume monedas a este usuario específico."""
     user_id = ctx.author.id
-    url_monedas = f"https://qaybio.onrender.com/={user_id}"
+    url_monedas = f"https://tiendavirtual-801x.onrender.com/click?user_id={user_id}"
     
     embed = discord.Embed(
         title="🪙 Tu Enlace Personal de Monedas",
