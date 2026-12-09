@@ -383,10 +383,9 @@ async def on_ready():
     if not promocion_diaria.is_running():
         promocion_diaria.start()
     if not recompensa_mensual_autonoma.is_running():
+        recompensa_mensual_autonoma.start()
     if not revisar_twitch.is_running():
         revisar_twitch.start()
-
-        recompensa_mensual_autonoma.start()
 
 # --- VISTAS Y MODALES (UI) ---
 
