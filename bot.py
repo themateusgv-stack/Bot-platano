@@ -273,6 +273,8 @@ def _twitch_obtener_token():
     return _twitch_token["valor"]
 
 def _twitch_consultar_directo():
+    if not TWITCH_CLIENT_ID or not TWITCH_CLIENT_SECRET or not TWITCH_CANAL:
+        return None
     for intento in range(2):
         token = _twitch_obtener_token()
         r = requests.get(
@@ -286,7 +288,9 @@ def _twitch_consultar_directo():
             continue
         r.raise_for_status()
         datos = r.json().get("data", [])
-        return datos[0] if datos and datos[0].get("type") == "alive" else None
+        if datos and datos[0].get("type") == "alive":
+            return datos[0]
+        return None
     return None
 
 def _twitch_leer_ultimo_directo():
@@ -303,10 +307,10 @@ def _twitch_guardar_ultimo_directo(stream_id):
     cursor = conn.cursor()
     cursor.execute("CREATE TABLE IF NOT EXIST control_premios (clave TEXT PRIMARY KEY, valor TEXT)")
     cursor.execute(
-        "INSERT INTO control_premios (clave, valor) VALUES 'twitch_ultimo_directo', ?" 
+        "INSERT INTO control_premios (clave, valor) VALUES ('twitch_ultimo_directo', ?)" 
         "ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
         (stream_id,),
-        )
+    )
     conn.commit()
     conn.close()
 
@@ -326,10 +330,18 @@ async def revisar_twitch():
     if ultimo == stream_id:
         return
 
+    if not ID_CANAL_TWITCH:
+        print("⚠️ [TWITCH] ID_CANAL_TWITCH no está configurado")
+        return
+
     canal = bot.get_channel(ID_CANAL_TWITCH)
     if canal is None:
-        print(f"⚠️ [TWITCH] No encuentro el canal de Discord con ID {ID_CANAL_TWITCH}")
+        try:
+            canal = await bot.fetch_channel(ID_CANAL_TWITCH)
+        except Exception as e:
+            print(f"⚠️ [TWITCH] No encuentro el canal de Discord con ID {ID_CANAL_TWITCH}: {e}")
         return
+
 
     nombre = directo.get("user_name", TWITCH_CANAL)
     url = f"https://www.twitch.tv/{directo.get('user_login', TWITCH_CANAL)}"
@@ -371,6 +383,9 @@ async def on_ready():
     if not promocion_diaria.is_running():
         promocion_diaria.start()
     if not recompensa_mensual_autonoma.is_running():
+    if not revisar_twitch.is_running():
+    revisar_twitch.start()
+
         recompensa_mensual_autonoma.start()
 
 # --- VISTAS Y MODALES (UI) ---
