@@ -384,7 +384,7 @@ async def on_ready():
         promocion_diaria.start()
     if not recompensa_mensual_autonoma.is_running():
     if not revisar_twitch.is_running():
-    revisar_twitch.start()
+        revisar_twitch.start()
 
         recompensa_mensual_autonoma.start()
 
