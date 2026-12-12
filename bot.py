@@ -167,7 +167,7 @@ ID_canal_LOGS_sorteo = 1529242250775892018
 TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID")
 TWITCH_CLIENT_SECRET = os.getenv("TWITCH_CLIENT_SECRET")
 TWITCH_CANAL = os.getenv("TWITCH_CANAL", "").strip().lower()
-ID_CANAL_TWITCH = int(os.getenv("ID_CANAL_TWITCH", "0"))
+ID_CANAL_TWITCH = int(os.getenv("https://www.twitch.tv/platano_original", "0"))
 
 async def cargar_invitaciones():
     """Cargar todas las invitaciones del caché"""
