@@ -369,7 +369,7 @@ async def revisar_twitch():
     except Exception as e:
         print(f"❌ [TWITCH] Error al enviar el anuncio: {e}")
 
-
+revisar_twitch.start()
 
 @bot.event
 async def on_ready():
