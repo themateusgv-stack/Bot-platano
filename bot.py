@@ -166,8 +166,8 @@ ID_canal_LOGS_sorteo = 1529242250775892018
 
 TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID")
 TWITCH_CLIENT_SECRET = os.getenv("TWITCH_CLIENT_SECRET")
-TWITCH_CANAL = os.getenv("TWITCH_CANAL", "").strip().lower()
-ID_CANAL_TWITCH = int(os.getenv("https://www.twitch.tv/platano_original", "0"))
+TWITCH_CANAL = os.getenv("TWITCH_CANAL", "platano_original").strip().lower()
+ID_CANAL_TWITCH = 1579646057594495046
 
 async def cargar_invitaciones():
     """Cargar todas las invitaciones del caché"""
@@ -274,6 +274,7 @@ def _twitch_obtener_token():
 
 def _twitch_consultar_directo():
     if not TWITCH_CLIENT_ID or not TWITCH_CLIENT_SECRET or not TWITCH_CANAL:
+        print("⚠️ [TWITCH] Faltan TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET o TWITCH_CANAL")
         return None
     for intento in range(2):
         token = _twitch_obtener_token()
