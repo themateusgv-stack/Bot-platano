@@ -289,7 +289,7 @@ def _twitch_consultar_directo():
             continue
         r.raise_for_status()
         datos = r.json().get("data", [])
-        if datos and datos[0].get("type") == "alive":
+        if datos and datos[0].get("type") == "live":
             return datos[0]
         return None
     return None
@@ -297,8 +297,8 @@ def _twitch_consultar_directo():
 def _twitch_leer_ultimo_directo():
     conn = sqlite3.connect("economia_qaybio.db")
     cursor = conn.cursor()
-    cursor.execute("CREATE TABLE IF NOT EXIST control_premios (clave TEXT PRIMARY KEY, valor TEXT)")
-    cursor.execute("SELECT valor FROM control_premios Where clave = 'twitch_ultimo_directo'" )
+    cursor.execute("CREATE TABLE IF NOT EXISTS control_premios (clave TEXT PRIMARY KEY, valor TEXT)")
+    cursor.execute("SELECT valor FROM control_premios WHERE clave = 'twitch_ultimo_directo'" )
     fila = cursor.fetchone()
     conn.close()
     return fila[0] if fila else None
@@ -306,7 +306,7 @@ def _twitch_leer_ultimo_directo():
 def _twitch_guardar_ultimo_directo(stream_id):
     conn = sqlite3.connect("economia_qaybio.db")
     cursor = conn.cursor()
-    cursor.execute("CREATE TABLE IF NOT EXIST control_premios (clave TEXT PRIMARY KEY, valor TEXT)")
+    cursor.execute("CREATE TABLE IF NOT EXISTS control_premios (clave TEXT PRIMARY KEY, valor TEXT)")
     cursor.execute(
         "INSERT INTO control_premios (clave, valor) VALUES ('twitch_ultimo_directo', ?)" 
         "ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
@@ -320,7 +320,7 @@ async def revisar_twitch():
     try:
         directo = await asyncio.to_thread(_twitch_consultar_directo)
     except Exception as e:
-        print (f"⚠️ [TWITCH] No se pudo consultar Twitch: {e}")
+        print (f"⚠️ [TWITCH] No se pudo consultar Twitch: {e}", flush= True)
         return
 
     if directo is None:
@@ -332,7 +332,7 @@ async def revisar_twitch():
         return
 
     if not ID_CANAL_TWITCH:
-        print("⚠️ [TWITCH] ID_CANAL_TWITCH no está configurado")
+        print("⚠️ [TWITCH] ID_CANAL_TWITCH no está configurado", flush= True)
         return
 
     canal = bot.get_channel(ID_CANAL_TWITCH)
@@ -340,7 +340,7 @@ async def revisar_twitch():
         try:
             canal = await bot.fetch_channel(ID_CANAL_TWITCH)
         except Exception as e:
-            print(f"⚠️ [TWITCH] No encuentro el canal de Discord con ID {ID_CANAL_TWITCH}: {e}")
+            print(f"⚠️ [TWITCH] No encuentro el canal de Discord con ID {ID_CANAL_TWITCH}: {e}", flush= True)
         return
 
 
@@ -369,7 +369,6 @@ async def revisar_twitch():
     except Exception as e:
         print(f"❌ [TWITCH] Error al enviar el anuncio: {e}")
 
-revisar_twitch.start()
 
 @bot.event
 async def on_ready():
@@ -1452,10 +1451,15 @@ async def lanzar_sorteo(ctx):
 TOKEN = os.getenv("DISCORD_TOKEN", "MTUwOTM4MjI5NTkwNjQxODc4OA.GrcSZz.k4p7ILmd9ftUzG8EWIu-oyQ5BKMRZXDVymWk2U")
 
 def iniciar_bot():
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     try:
-        bot.run(TOKEN)
+        loop.call_soon(revisar_twitch.start)
+        loop.run_until_complete(bot.start(TOKEN))
     except Exception as e:
-        print(f"❌ Error al arrancar el bot de Discord: {e}")
+        print(f"❌ Error al arrancar el bot de Discord: {e}", flush=True)
+    finally:
+        loop.close()
 
 if __name__ == "__main__":
     if TOKEN:
