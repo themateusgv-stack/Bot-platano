@@ -6,7 +6,7 @@ import re
 import unicodedata
 
 import discord
-from aiohttps import web
+from aiohttp import web
 from discord import app_commands
 from discord.ext import commands, tasks
 from PIL import Image, ImageDraw, ImageFont
