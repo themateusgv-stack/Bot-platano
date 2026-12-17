@@ -1,294 +1,565 @@
 import asyncio
+from datetime import timedelta
 import io
+import threading
+import time
 import itertools
 import os
 import re
 import unicodedata
-
+import edge_tts
+from flask import Flask
 import discord
-from aiohttp import web
-from discord import app_commands
 from discord.ext import commands, tasks
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+import requests
 
-TOKEN = os.getenv("DISCORD_TOKEN")
-WELCOME_CHANNEL_ID = int(os.getenv("WELCOME_CHANNEL_ID", 0))
-ANNOUNCE_CHANNEL_ID = int(os.getenv("ANNOUNCE_CHANNEL_ID", 0))
-TICKET_CATEGORY_ID = int(os.getenv("TICKET_CATEGORY_ID", 0))
-AUTO_ROLE_ID = int(os.getenv("AUTO_ROLE_ID", 0))
+# --- CONFIGURACIÓN DE FLASK (Servidor Web para Render / Mantener Vivo) ---
+app = Flask('')
+
+@app.route('/')
+def home():
+    return "Bot está vivo!",200
+
+@app.route('/status')
+def status():
+    return "OK"
+
+# --- CONFIGURACIÓN DEL BOT ---
+intents = discord.Intents.default()
+intents.message_content = True
+intents.members = True  # Habilitado para detectar nuevos miembros
+intents.voice_states = True
+
+bot = commands.Bot(command_prefix="!", intents=intents)
+
+# 🔒 SEGURIDAD Y DEPURACIÓN
+palabras_prohibidas = ["dox", "doxeo", "raid", "raideo"]
+link_regex = r"(https?://\S+|discord.gg/\S+)"
+usuarios_mensajes = {}
+invitaciones_cache = {}
+salas_dinamicas = []
+
 STAFF_ROLE_ID = int(os.getenv("STAFF_ROLE_ID", 0))
-ANNOUNCE_MINUTES = int(os.getenv("ANNOUNCE_MINUTES", 60))
-
-ANNOUNCEMENTS = [
-    "🔥 ¡Promociones nuevas en nuestra página! No te las pierdas.",
-    "🎁 Únete a la página hoy y reclama tus puntos en el servidor.",
-    "🛒 ¡Aprovecha! Compra productos exclusivos por mil puntos.",
-    "🚀 Qaybio se actualiza constantemente, visítanos para ver las novedades."
-]
-
-COLOR = 0xF1C40F
-
-_SKIP = re.compile(r"(<[^>]+>|https?://\S+|:\w+:)")
-
-def _script(ch: str) -> str:
-    o = ord(ch)
-    if 65 <= o <= 90:
-        return chr(0x1D4D0 + o - 65)
-    if 97 <= o <= 122:
-        return chr(0x1D4EA + o - 97)
-    return ch
-
-def fancy(text: str) -> str:
-    parts = _SKIP.split(text)
-    out = []
-    for i, p in enumerate(parts):
-        if 1 % 2:
-            out.append(p)
-        else:
-            out.append("".join(_script(c) for c in unicodedata.normalize("NFD", p)))
-    return "".join(out)
-
-def emb(title: str, desc: str = "", color : int = COLOR) -> discord.Embed:
-    return discord.Embed(title=fancy(title), desc=fancy(desc), color=color)
-
-def _font(size: int):
-    try:
-        return ImageFont.truetype("assets/font.ff", size)
-    except OSError:
-        return ImageFont.load_default(size)
-
-def make_banner(name: str, avatar_bytes: bytes, member_count: int) -> io.BytesIO:
-    W, H = 1000, 350
-    if os.path.exists("assets/banner.png"):
-        bg = Image.open("assets/banner.png").convert("RGBA").resize((W, H))
-    else:
-        bg = Image.new("RGBA", (W, H))
-        d = ImageDraw.Draw(bg)
-        for x in range(W):
-            t = x / W
-            d.line([(x, 0), (x, H)], fill=(int(40 + 90 * t), int(20 + 40 * t), int(110 + 80 * (1 - t)), 255))
-    bg = Image.alpha_composite(bg, Image.new("RGBA", (W, H), (0, 0, 0, 80)))
-
-    size = 220
-    av = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA").resize((size, size))
-    mask = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, size, size), fill=255)
-    ring_size = size + 16
-    ring = Image.new("RGBA", (ring_size, ring_size), (241, 196, 15, 255))
-    ring_mask = Image.new("L", (ring_size, ring_size), 0)
-    ImageDraw.Draw(ring_mask).ellipse((0, 0, ring_size, ring_size), fill=255)
-    bg.paste(ring, (60, (H - ring_size) // 2), ring_mask)
-    bg.paste(av, (68, (H - size) // 2), mask)
-
-    d = ImageDraw.Draw(bg)
-    d.text((330, 100), "BIENVENID@", font=_font(38), fill=(241, 196, 15, 255))
-    d.text((330, 150), name[:18], font=_font(64), fill=(255, 255, 255, 255))
-    d.text((330, 240), f"Miembro #{member_count}", font=_font(32), fill=(220, 220, 220, 255))
-
-    buf = io.BytesIO()
-    bg.convert("RGB").save(buf, "PNG")
-    buf.seek(0)
-    return buf
-
-
-async def send_welcome(member: discord.Member, channel: discord.abc.Messageable):
-    avatar = await member.display_avatar.replace(size=256, format="png").read()
-    banner = await asyncio.to_thread(make_banner, member.display_name, avatar, member.guild.member_count)
-    file = discord.File(banner, filename="bienvenida.png")
-    e = emb(
-        "¡Bienvenido/a!",
-        f"Hola {member.mention}, nos alegra tenerte en **{member.guild.name}**. "
-        f"Pasa por las reglas y presentate, ¡disfruta tu estadía!",
-    )
-    e.set_image(url="attachment://bienvenida.png")
-    await channel.send(content=member.mention, embed=e, file=file)
-
-TICKET_TYPES = {
-    "soporte_mod": ("Postulación de moderador", "🛡️",
-                    "Cuéntanos:\n• Tu edad\n• Tu experiencia moderando\n• Horas disponibles al día\n• ¿Por qué quieres ser moderador?"),
-    "soporte_reporte": ("Reportar problema", "⚠️",
-                        "Describe el problema con el mayor detalle posible (qué pasó, cuándo y a quién involucra). Puedes adjuntar capturas."),
-    "publicidad": ("Publicidad y patrocinios", "📢",
-                   "Cuéntanos tu propuesta: marca o proyecto, tipo de colaboración y presupuesto o condiciones."),
-    "vip": ("Reclamar premio VIP", "👑",
-            "Indica el evento o sorteo en el que ganaste y adjunta la prueba (captura) para validar tu premio."),
-}
-
-def is_staff(member: discord.Member) -> bool:
-    return member.guild_permissions.manage_channels or any(r.id == STAFF_ROLE_ID for r in member.roles)
-
-
-async def create_ticket(interaction: discord.Interaction, kind: str):
-    await interaction.response.defer(ephemeral=True)
-    guild, user = interaction.guild, interaction.user
-    label, emoji, intro = TICKET_TYPES[kind]
-    topic = f"ticket:{user.id}:{kind}"
-
-    for ch in guild.text_channels:
-        if ch.topic == topic:
-            return await interaction.followup.send(fancy("Ya tienes un ticket abierto de este tipo: ") + ch.mention, ephemeral=True)
-
-    overwrites = {
-        guild.default_role: discord.PermissionOverwrite(view_channel=False),
-        user: discord.PermissionOverwrite(view_channel=True, send_messages=True, attach_files=True, read_message_history=True),
-        guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, manage_channels=True),
-    }
-    staff_role = guild.get_role(STAFF_ROLE_ID)
-    if staff_role:
-        overwrites[staff_role] = discord.PermissionOverwrite(
-            view_channel=True, send_messages=True, attach_files=True, read_message_history=True)
-
-    category = guild.get_channel(TICKET_CATEGORY_ID) if TICKET_CATEGORY_ID else None
-    channel = await guild.create_text_channel(
-        name=f"{kind.split('_')[-1]}-{user.name}"[:90],
-        category=category if isinstance(category, discord.CategoryChannel) else None,
-        overwrites=overwrites,
-        topic=topic,
-    )
-
-    e = emb(f"{emoji} {label}", f"{user.mention}\n\n{intro}\n\nUn miembro del staff te atenderá en breve.")
-    ping = staff_role.mention if staff_role else ""
-    await channel.send(content=f"{user.mention} {ping}".strip(), embed=e, view=CloseView())
-    await interaction.followup.send(fancy("Tu ticket fue creado: ") + channel.mention, ephemeral=True)
-
-class CloseView(discord.ui.View):
-    def __init__(self):
-        super().__init__(timeout=None)
-
-    @discord.ui.button(label=fancy("Cerrar ticket"), style=discord.ButtonStyle.danger,
-                       emoji="🔒", custom_id="ticket:close")
-    async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
-        topic = interaction.channel.topic or ""
-        owner_id = int(topic.split(":")[1]) if topic.startswith("ticket:") else 0
-        if not (is_staff(interaction.user) or interaction.user.id == owner_id):
-            return await interaction.response.send_message(fancy("No puedes cerrar este ticket."), ephemeral=True)
-        await interaction.response.send_message(fancy("Cerrando ticket en 5 segundos..."))
-        await asyncio.sleep(5)
-        await interaction.channel.delete()
-
-class SupportSelect(discord.ui.Select):
-    """Segundo menú, dentro de 'Soporte general'."""
-
-    def __init__(self):
-        super().__init__(
-            placeholder=fancy("¿Qué necesitas?"),
-            options=[
-                discord.SelectOption(label=fancy("Postulación de moderador"), value="soporte_mod", emoji="🛡️"),
-                discord.SelectOption(label=fancy("Reportar problema"), value="soporte_reporte", emoji="⚠️"),
-            ],
-        )
-
-    async def callback(self, interaction: discord.Interaction):
-        await create_ticket(interaction, self.values[0])
-
-class SupportView(discord.ui.View):
-    def __init__(self):
-        super().__init__(timeout=120)
-        self.add_item(SupportSelect())
-
-class PanelSelect(discord.ui.Select):
-    def __init__(self):
-        super().__init__(
-            custom_id="ticket:panel",
-            placeholder=fancy("Selecciona una categoría"),
-            options=[
-                discord.SelectOption(label=fancy("Soporte general"), value="soporte", emoji="🛠️"),
-                discord.SelectOption(label=fancy("Publicidad y patrocinios"), value="publicidad", emoji="📢"),
-                discord.SelectOption(label=fancy("Reclamar premio VIP"), value="vip", emoji="👑"),
-            ],
-        )
-
-    async def callback(self, interaction: discord.Interaction):
-        choice = self.values[0]
-        if choice == "soporte":
-            await interaction.response.send_message(
-                fancy("Elige el tipo de soporte:"), view=SupportView(), ephemeral=True)
-        else:
-            await create_ticket(interaction, choice)
-        await interaction.message.edit(view=TicketPanel())
-
-class TicketPanel(discord.ui.View):
-    def __init__(self):
-        super().__init__(timeout=None)
-        self.add_item(PanelSelect())
-
-class Bot(commands.Bot):
-    def __init__(self):
-        intents = discord.Intents.default()
-        intents.members = True
-
-        super().__init__(command_prefix="!", intents=intents)
-
-    async def setup_hook(self):
-        self.add_view(TicketPanel())
-
-        self.add_view(CloseView())
-        await self.tree.sync()
-
-        app = web.Application()
-        app.router.add_get("/", lambda r: web.Response(text="Bot activo"))
-        runner = web.AppRunner(app)
-        await runner.setup()
-        await web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", 8080))).start()
-
-        announce_loop.change_interval(minutes=ANNOUNCE_MINUTES)
-        announce_loop.start()
-
-bot = Bot()
-_announce_cycle = itertools.cycle(ANNOUNCEMENTS)
-
-@tasks.loop(minutes=60)
-async def announce_loop():
-    if announce_loop.current_loop == 0:  # no anunciar apenas arranca (evita spam en reinicios)
-        return
-    channel = bot.get_channel(ANNOUNCE_CHANNEL_ID)
-    if channel:
-        title, desc = next(_announce_cycle)
-        await channel.send(embed=emb(title, desc))
-
-
-@announce_loop.before_loop
-async def _before():
-    await bot.wait_until_ready()
-
 
 @bot.event
 async def on_ready():
-    print(f"Conectado como {bot.user} ({bot.user.id})")
+    bot.add_view(TicketConsultaView())
+    bot.add_view(GestionTicketView())
+    bot.add_view(SalaVozView())
 
+    print(f"✅ Bot conectado como {bot.user}")
+
+class GestionTicketView(discord.ui.View):
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label="Cerrar Ticket",
+        style=discord.ButtonStyle.danger,
+        emoji="🔒",
+        custom_id="btn_cerrar_ticket",
+    )
+    async def cerrar_ticket(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        canal = interaction.channel
+        if not isinstance(
+            canal, discord.TextChannel
+        ) or not canal.name.startswith("ticket-consulta-"):
+            return await interaction.response.send_message(
+                "⚠️ Este botón solo funciona dentro de un canal de ticket.",
+                ephemeral=True,
+            )
+
+        await interaction.response.send_message(
+            f"🔒 Ticket cerrado por {interaction.user.mention}. Eliminando canal"
+            " en 3 segundos..."
+        )
+        await asyncio.sleep(3)
+        try:
+            await canal.delete(reason=f"Ticket cerrado por {interaction.user}")
+        except discord.Forbidden:
+            await canal.send(
+                "❌ No tengo permisos para eliminar este canal de ticket."
+            )
+        except Exception as e:
+            print(f"❌ Error al eliminar ticket: {e}")
+
+class consultaModal(discord.ui.Modal, title="Formulario de Consulta"):
+    asunto_consulta = discord.ui.TextInput(
+        label="Asunto / tema corto",
+        placeholder="Ej: Duda de evento / Reporte / Soporte",
+        min_length=3,
+        max_length=80,
+    )
+    detalle_consulta = discord.ui.TextInput(
+        label="Escribe tu consulta detallada aquí",
+        style=discord.TextStyle.long,
+        placeholder=(
+            "Escribe a detalle tu consulta para que el staff pueda ayudarte..."
+        ),
+        min_length=10,
+        max_length=800,
+    )
+
+    async def on_submit(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        topic_tag = f"ticket_owner:{interaction.user.id}"
+
+        # Evitar que un mismo usuario abra múltiples tickets activos
+        for ch in guild.text_channels:
+            if (
+                ch.name.startswith("ticket-consulta-")
+                and ch.topic
+                and topic_tag in ch.topic
+            ):
+                return await interaction.response.send_message(
+                    f"⚠️ Ya tienes un ticket abierto en {ch.mention}. Ciérralo"
+                    " antes de abrir otro.",
+                    ephemeral=True,
+                )
+
+        permisos = {
+            guild.default_role: discord.PermissionOverwrite(
+                read_messages=False
+            ),
+            interaction.user: discord.PermissionOverwrite(
+                read_messages=True, send_messages=True, attach_files=True
+            ),
+            guild.me: discord.PermissionOverwrite(
+                read_messages=True, send_messages=True, manage_channels=True
+            ),
+        }
+
+        if STAFF_ROLE_ID:
+            rol_staff = guild.get_role(STAFF_ROLE_ID)
+            if rol_staff:
+                permisos[rol_staff] = discord.PermissionOverwrite(
+                    read_messages=True, send_messages=True, attach_files=True
+                )
+
+        numero_ticket = 1
+        for channel in guild.channels:
+            if channel.name.startswith("ticket-consulta-"):
+                try:
+                    num = int(channel.name.split("-")[-1])
+                    if num >= numero_ticket:
+                        numero_ticket = num + 1
+                except ValueError:
+                    pass
+
+        try:
+            canal_ticket = await guild.create_text_channel(
+                name=f"ticket-consulta-{numero_ticket}",
+                overwrites=permisos,
+                topic=(
+                    f"Consulta privada de {interaction.user.name} |"
+                    f" {topic_tag}"
+                ),
+            )
+        except discord.Forbidden:
+            return await interaction.response.send_message(
+                "❌ El bot no tiene permisos para crear canales de texto"
+                " (`Manage Channels`).",
+                ephemeral=True,
+            )
+
+        embed_soporte = discord.Embed(
+            title=f"🎫 Consulta de Soporte #{numero_ticket}",
+            description=(
+                f"Hola {interaction.user.mention}, un miembro del staff"
+                " atenderá tu consulta lo antes posible.\n\nUsa el botón"
+                " **🔒 Cerrar Ticket** cuando hayas resuelto tu consulta."
+            ),
+            color=discord.Color.green(),
+        )
+        embed_soporte.add_field(
+            name="📌 Asunto", value=self.asunto_consulta.value, inline=False
+        )
+        embed_soporte.add_field(
+            name="📝 Detalle de la consulta",
+            value=self.detalle_consulta.value,
+            inline=False,
+        )
+        embed_soporte.set_footer(
+            text="Plátano-Bot | Sistema de soporte",
+            icon_url=guild.me.display_avatar.url,
+        )
+
+        await canal_ticket.send(
+            content=interaction.user.mention,
+            embed=embed_soporte,
+            view=GestionTicketView(),
+        )
+        await interaction.response.send_message(
+            f"✅ ¡Tu consulta fue creada! Ve a tu canal privado aquí:"
+            f" {canal_ticket.mention}",
+            ephemeral=True,
+        )
+
+class TicketConsultaView(discord.ui.View):
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label="Realizar consulta",
+        style=discord.ButtonStyle.success,
+        emoji="💬",
+        custom_id="btn_realizar_consulta",
+    )
+    async def realizar_consulta(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        await interaction.response.send_modal(consultaModal())
+
+class SalaVozView(discord.ui.View):
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label="Crear Sala de Voz",
+        style=discord.ButtonStyle.primary,
+        emoji="🔊",
+        custom_id="btn_crear_sala_voz",
+    )
+    async def crear_sala(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        guild = interaction.guild
+
+        nombre_canal = f"🔊 Sala de {interaction.user.display_name}"
+
+        try:
+            nuevo_canal = await guild.create_voice_channel(name=nombre_canal)
+            salas_dinamicas.append(nuevo_canal.id)
+
+            await interaction.response.send_message(
+                f"✅ Tu sala de voz temporal ha sido creada:"
+                f" {nuevo_canal.mention}\n*Se eliminará automáticamente cuando"
+                " quede vacía.*",
+                ephemeral=True,
+            )
+        except discord.Forbidden:
+            await interaction.response.send_message(
+                "❌ El bot no tiene permisos para crear canales de voz.",
+                ephemeral=True,
+            )
+        except Exception as e:
+            await interaction.response.send_message(
+                f"❌ Ocurrió un error: {e}", ephemeral=True
+            )
 
 @bot.event
-async def on_member_join(member: discord.Member):
-    role = member.guild.get_role(AUTO_ROLE_ID)
+async def on_member_join(member):
+    ID_DEL_CANAL = 1508947735561371720
+    ID_DEL_ROL = 1503573657950097479
+
+    guild = member.guild
+
+    role = member.guild.get_role(ID_DEL_ROL)
     if role:
         try:
-            await member.add_roles(role, reason="Rol automático de bienvenida")
+            await member.add_roles(role)
+            print(
+                f"✅ Rol '{role.name}' asignado automáticamente a {member.name}"
+            )
         except discord.Forbidden:
-            print("No pude asignar el rol: revisa permisos y jerarquía de roles.")
-    channel = member.guild.get_channel(WELCOME_CHANNEL_ID)
-    if channel:
-        await send_welcome(member, channel)
+            print(
+                f"❌ Error 403: El bot no tiene permisos suficientes. ¿Su rol"
+                f" está por encima de '{role.name}'?"
+            )
+    else:
+        print(
+            f"❌ Error: No se encontró ningún rol con el ID {ID_DEL_ROL} en este"
+            " servidor."
+        )
+
+    canal_bienvenida = guild.get_channel(ID_DEL_CANAL)
+    if canal_bienvenida:
+        try:
+            archivo_banner = None
+            for extension in [
+                "banner.png",
+                "banner.jpg",
+                "banner.jpeg",
+                "Banner.jpg",
+            ]:
+                if os.path.exists(extension):
+                    archivo_banner = extension
+                    break
+
+            if archivo_banner:
+                background = Image.open(archivo_banner).convert("RGBA")
+            else:
+                background = Image.new(
+                    "RGBA", (800, 400), color=(44, 47, 51, 255)
+                )
+
+            avatar_url = member.display_avatar.url
+            response = requests.get(avatar_url)
+            avatar_img = Image.open(io.BytesIO(response.content)).convert("RGBA")
+
+            avatar_size = (100, 100)
+            avatar_img = avatar_img.resize(
+                avatar_size, Image.Resampling.LANCZOS
+            )
+
+            mascara = Image.new("L", avatar_size, 0)
+            draw_mask = ImageDraw.Draw(mascara)
+            draw_mask.ellipse((0, 0) + avatar_size, fill=255)
+
+            avatar_circular = ImageOps.fit(
+                avatar_img, avatar_size, centering=(0.5, 0.5)
+            )
+            avatar_circular.putalpha(mascara)
+
+            posicion_avatar = (160, 100)
+            background.paste(avatar_circular, posicion_avatar, avatar_circular)
+
+            draw = ImageDraw.Draw(background)
+
+            color_borde = (255, 204, 0, 255)
+            grosor_borde = 4
+
+            x0 = posicion_avatar[0] - grosor_borde // 2
+            y0 = posicion_avatar[1] - grosor_borde // 2
+            x1 = posicion_avatar[0] + avatar_size[0] + grosor_borde // 2
+            y1 = posicion_avatar[1] + avatar_size[1] + grosor_borde // 2
+
+            draw.ellipse(
+                [x0, y0, x1, y1], outline=color_borde, width=grosor_borde
+            )
+
+            texto_bienvenida = f"¡Bienvenido, {member.name}!"
+            texto_miembro = f"Miembro #{len(guild.members)}"
+
+            try:
+                fuente_principal = ImageFont.truetype("BILLO___.TTF", 26)
+                fuente_secundaria = ImageFont.truetype("BILLO___.TTF", 28)
+            except IOError:
+                try:
+                    fuente_principal = ImageFont.truetype("impact.ttf", 28)
+                    fuente_secundaria = ImageFont.truetype("impact.ttf", 18)
+                except IOError:
+                    fuente_principal = ImageFont.load_default()
+                    fuente_secundaria = ImageFont.load_default()
+
+            pos_x_texto = 70
+            draw.text(
+                (pos_x_texto, 250),
+                texto_bienvenida,
+                fill=(255, 255, 255, 255),
+                anchor="ls",
+                font=fuente_principal,
+            )
+            draw.text(
+                (100, 285),
+                texto_miembro,
+                fill=(255, 204, 0, 255),
+                anchor="ls",
+                font=fuente_secundaria,
+            )
+
+            img_byte_arr = io.BytesIO()
+            background.save(img_byte_arr, format="PNG")
+            img_byte_arr.seek(0)
+
+            archivo_discord = discord.File(
+                fp=img_byte_arr, filename="bienvenida.png"
+            )
+            mensaje_personalizado = (
+                f"¡Hola {member.mention}! Bienvenido a **{guild.name}**"
+            )
+
+            await canal_bienvenida.send(
+                content=mensaje_personalizado, file=archivo_discord
+            )
+
+        except Exception as e:
+            print(f"Error al generar el banner de bienvenida: {e}")
+
+@bot.event
+async def on_voice_state_update(member, before, after):
+    if before.channel is not None:
+        canal_previo = before.channel
+        if canal_previo.id in salas_dinamicas and len(canal_previo.members) == 0:
+            try:
+                await canal_previo.delete(reason="Sala dinámica vacía.")
+                salas_dinamicas.remove(canal_previo.id)
+                print(
+                    f"🗑️ Sala de voz temporal '{canal_previo.name}' eliminada"
+                    " por quedarse vacía."
+                )
+            except discord.Forbidden:
+                print(
+                    "❌ Sin permisos para eliminar la sala de voz vacía:"
+                    f" {canal_previo.name}"
+                )
+            except Exception as e:
+                print(f"❌ Error al intentar borrar sala dinámica: {e}")
+
+@bot.event
+async def on_message(message):
+    if message.author == bot.user:
+        return
+
+    contenido = message.content.lower() if message.content else ""
+
+    # 🛡️ Filtros de Seguridad (Mensajes prohibidos)
+    for palabra in palabras_prohibidas:
+        if palabra in contenido:
+            try:
+                await message.delete()
+            except:
+                pass
+            return await message.channel.send(
+                f"{message.author.mention} 🚫 Mensaje prohibido.", delete_after=5
+            )
+
+    # ⏳ Control Antispam
+    if not message.author.bot:
+        ahora = time.time()
+        u_id = message.author.id
+        if u_id not in usuarios_mensajes:
+            usuarios_mensajes[u_id] = []
+
+        usuarios_mensajes[u_id].append(ahora)
+        usuarios_mensajes[u_id] = [
+            t for t in usuarios_mensajes[u_id] if ahora - t < 5
+        ]
+
+        if len(usuarios_mensajes[u_id]) > 5:
+            try:
+                await message.author.timeout(
+                    timedelta(minutes=10), reason="Spam detectado"
+                )
+                await message.channel.send(
+                    f"🚫 {message.author.mention} ha sido silenciado 10 min por"
+                    " spam."
+                )
+            except:
+                pass
+            return
+
+    # Procesar Comandos
+    await bot.process_commands(message)
+
+# --- COMANDOS DEL BOT ---
 
 
-@bot.tree.command(name="panel_tickets", description="Envía el panel de tickets a este canal")
-@app_commands.default_permissions(administrator=True)
-async def panel_tickets(interaction: discord.Interaction):
-    e = emb("🎫 Centro de tickets",
-            "Selecciona una categoría en el menú de abajo:\n\n"
-            "🛠️ **Soporte general** — postulación de moderador y reportes\n"
-            "📢 **Publicidad y patrocinios**\n"
-            "👑 **Reclamar premio VIP**")
-    await interaction.channel.send(embed=e, view=TicketPanel())
-    await interaction.response.send_message(fancy("Panel enviado."), ephemeral=True)
+@bot.command()
+async def sala_voz(ctx):
+    embed = discord.Embed(
+        title="🔊 Canales de Voz Temporales",
+        description=(
+            "¿Necesitas una sala pública para hablar con tus amigos o tu"
+            " team?\n\nPresiona el botón de abajo para crear una sala al"
+            " instante. ¡Se borrará sola cuando todos salgan!"
+        ),
+        color=discord.Color.blue(),
+    )
+    embed.set_footer(text="Plátano-Bot • Sistema de Voz")
 
+    await ctx.send(embed=embed, view=SalaVozView())
+    try:
+        await ctx.message.delete()
+    except:
+        pass
 
-@bot.tree.command(name="probar_bienvenida", description="Prueba el banner de bienvenida contigo")
-@app_commands.default_permissions(administrator=True)
-async def probar_bienvenida(interaction: discord.Interaction):
-    await interaction.response.defer(ephemeral=True)
-    await send_welcome(interaction.user, interaction.channel)
-    await interaction.followup.send(fancy("Listo."), ephemeral=True)
+@bot.command()
+async def soporte(ctx):
+    embed = discord.Embed(
+        title="⚙️ Centro de Consultas y Soporte Técnico",
+        description=(
+            "¿Tienes alguna duda, reporte o inconveniente con el servidor?\n\n"
+            "Presiona el botón de **💬 Realizar consulta** aquí abajo para"
+            " abrir un canal privado y comunicarte directamente con la"
+            " administración."
+        ),
+        color=discord.Color.teal(),
+    )
+    embed.set_footer(text="Plátano-Bot • Soporte del Servidor")
+
+    await ctx.send(embed=embed, view=TicketConsultaView())
+    try:
+        await ctx.message.delete()
+    except:
+        pass
+
+@bot.command(name="say", aliases=["tts"])
+async def tts_say(ctx, *, texto: str):
+    """Convierte texto a voz y lo reproduce en el canal del usuario."""
+    if not ctx.author.voice:
+        return await ctx.send(
+            f"⚠️ {ctx.author.mention}, ¡debes estar en un canal de voz para usar"
+            " este comando!"
+        )
+
+    canal_voz = ctx.author.voice.channel
+    voice_client = discord.utils.get(bot.voice_clients, guild=ctx.guild)
+
+    if not voice_client:
+        voice_client = await canal_voz.connect()
+    elif voice_client.channel != canal_voz:
+        await voice_client.move_to(canal_voz)
+
+    archivo_audio = f"tts_{ctx.guild.id}.mp3"
+
+    try:
+        tts = f"{ctx.author.display_name} dice: {texto}"
+        communicate = edge_tts.Communicate(tts, "es-AR-ElenaNeural")
+        await communicate.save(archivo_audio)
+
+        source_tts = discord.FFmpegPCMAudio(archivo_audio)
+
+        def after_playing(error):
+            if os.path.exists(archivo_audio):
+                try:
+                    os.remove(archivo_audio)
+                except:
+                    pass
+
+        if voice_client.is_playing():
+            voice_client.stop()
+
+        voice_client.play(source_tts, after=after_playing)
+
+    except Exception as e:
+        await ctx.send(f"❌ Error al reproducir el TTS: {e}")
+
+# --- EJECUCIÓN SEGURA ---
+TOKEN = os.getenv(
+    "DISCORD_TOKEN")
+
+def iniciar_bot():
+    try:
+        bot.run(TOKEN)
+    except Exception as e:
+        print(f"❌ Error al arrancar el bot de Discord: {e}")
 
 
 if __name__ == "__main__":
-    bot.run(TOKEN)
+    if TOKEN:
+        print("🚀 Iniciando procesos en paralelo de Plátano-Bot...")
+
+        # 1. Hilo secundario para Discord Bot
+        t = threading.Thread(target=iniciar_bot)
+        t.daemon = True
+        t.start()
+
+        # 2. Hilo principal para servidor Flask (Render detecta dinámicamente PORT)
+        puerto = int(os.environ.get("PORT", 10000))
+        try:
+            app.run(
+                host="0.0.0.0", port=puerto, debug=False, use_reloader=False
+            )
+        except KeyboardInterrupt:
+            print("\n🛑 Servidor apagado localmente por el usuario.")
+    else:
+        print(
+            "❌ ERROR: No se ha detectado la variable de entorno DISCORD_TOKEN."
+        )
