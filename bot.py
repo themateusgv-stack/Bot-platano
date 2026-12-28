@@ -60,7 +60,10 @@ NO_TOCAR = re.compile(
 
 def f(texto):
     """Aplica el tipo de letra del bot a un texto."""
-    mayus, minus, cero = ESTILOS.get(ESTILO_LETRA, ESTILOS["mono"])
+    estilo = (ESTILO_LETRA or "normal").strip().lower()
+    if estilo in ("normal", "none", "off", "sin"):
+        return str(texto)
+    mayus, minus, cero = ESTILOS.get(estilo, ESTILOS["mono"])
     tabla = {ord("A") + i: mayus + i for i in range(26)}
     tabla.update({ord("a") + i: minus + i for i in range(26)})
     if cero:
