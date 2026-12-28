@@ -599,11 +599,21 @@ async def soporte(ctx):
     """Publica el panel de tickets (solo staff y solo en su canal)."""
     if not es_staff(ctx.author) or ctx.channel.id != CANAL_TICKETS_ID:
         return
+
     embed = crear_embed(
-        "🎫 Centro de Soporte",
+        "",
+        "# 🎫 **CENTRO DE SOPORTE**\n"
         "Selecciona en el menú de abajo el motivo de tu ticket.\n\n"
-        "🛠️ **Soporte**\n🚨 **Reporte** (jugador o staff)\n"
-        "📋 **Postulaciones**\n🛡️ **Respaldo**",
+        "🛠️ **sᴏᴘᴏʀᴛᴇ**\n"
+        "-# Selecciona esta opción si necesitas ayuda general o tienes dudas.\n\n"
+        "🚨 **ʀᴇᴘᴏʀᴛᴇs**\n"
+        "-# Selecciona para reportar a un jugador o a un miembro del staff.\n\n"
+        "📋 **ᴘᴏsᴛᴜʟᴀᴄɪᴏɴ**\n"
+        "-# Selecciona si deseas postularte para formar parte del equipo.\n\n"
+        "🛡️ **ʀᴇsᴘᴀʟᴅᴏ**\n"
+        "-# Selecciona si necesitas soporte con tu cuenta, rango o compras.\n\n"
+        "──────────────────────────\n"
+        "⚠️ **Aclaración:** Abre un ticket únicamente si es necesario y evita abrir múltiples tickets para el mismo problema.",
         discord.Color.teal(),
         pie=PIE_TICKETS,
     )
