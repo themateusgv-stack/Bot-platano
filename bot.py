@@ -601,20 +601,21 @@ async def soporte(ctx):
         return
 
     embed = crear_embed(
-        "",
+        "",  # Dejamos el título del embed vacío para usar el encabezado grande (#) abajo
         "# 🎫 **CENTRO DE SOPORTE**\n"
-        "Selecciona en el menú de abajo el motivo de tu ticket.\n\n"
-        "🛠️ **sᴏᴘᴏʀᴛᴇ**\n"
-        "-# Selecciona esta opción si necesitas ayuda general o tienes dudas.\n\n"
-        "🚨 **ʀᴇᴘᴏʀᴛᴇs**\n"
-        "-# Selecciona para reportar a un jugador o a un miembro del staff.\n\n"
-        "📋 **ᴘᴏsᴛᴜʟᴀᴄɪᴏɴ**\n"
-        "-# Selecciona si deseas postularte para formar parte del equipo.\n\n"
-        "🛡️ **ʀᴇsᴘᴀʟᴅᴏ**\n"
-        "-# Selecciona si necesitas soporte con tu cuenta, rango o compras.\n\n"
-        "──────────────────────────\n"
-        "⚠️ **Aclaración:** Abre un ticket únicamente si es necesario y evita abrir múltiples tickets para el mismo problema.",
-        discord.Color.teal(),
+        "ʙɪᴇɴᴠᴇɴɪᴅᴏ ᴀʟ sɪsᴛᴇᴍᴀ ᴅᴇ ᴛɪᴄᴋᴇᴛs. sᴇʟᴇᴄᴄɪᴏɴᴀ ᴇɴ ᴇʟ ᴍᴇɴᴜ́ ᴅᴇ ᴀʙᴀᴊᴏ ᴇʟ ᴍᴏᴛɪᴠᴏ ᴅᴇ ᴛᴜ ᴄᴏɴsᴜʟᴛᴀ.\n\n"
+        "## 🌟 **CATEGORÍAS DISPONIBLES**\n\n"
+        "🛠️ **SOPORTE**\n"
+        "sᴇʟᴇᴄᴄɪᴏɴᴀ ᴘᴀʀᴀ ʀᴇᴄɪʙɪʀ sᴏᴘᴏʀᴛᴇ ɢᴇɴᴇʀᴀʟ.\n\n"
+        "🚨 **REPORTES**\n"
+        "sᴇʟᴇᴄᴄɪᴏɴᴀ ᴘᴀʀᴀ ʀᴇᴘᴏʀᴛᴀʀ ᴀ ᴜɴ ᴊᴜɢᴀᴅᴏʀ ᴏ ᴍɪᴇᴍʙʀᴏ ᴅᴇʟ sᴛᴀꜰꜰ.\n\n"
+        "📋 **POSTULACIONES**\n"
+        "sᴇʟᴇᴄᴄɪᴏɴᴀ ᴘᴀʀᴀ ᴘᴏsᴛᴜʟᴀʀᴛᴇ ᴄᴏᴍᴏ sᴛᴀꜰꜰ ᴅᴇʟ sᴇʀᴠɪᴅᴏʀ.\n\n"
+        "🛡️ **RESPALDO**\n"
+        "sᴇʟᴇᴄᴄɪᴏɴᴀ sɪ ɴᴇᴄᴇsɪᴛᴀs ᴀʏᴜᴅᴀ ᴄᴏɴ ᴛᴜ ᴄᴜᴇɴᴛᴀ ᴏ ʀᴇsᴘᴀʟᴅᴏ.\n\n"
+        "✅ **sᴇʟᴇᴄᴄɪᴏɴᴀ ʟᴀ ᴄᴀᴛᴇɢᴏʀɪ́ᴀ ᴄᴏʀʀᴇᴄᴛᴀ** ᴘᴀʀᴀ ʀᴇᴄɪʙɪʀ ᴀʏᴜᴅᴀ ᴍᴀ́s ʀᴀ́ᴘɪᴅᴀ.\n"
+        "⏳ **sᴇ́ ᴘᴀᴄɪᴇɴᴛᴇ**, ɴᴜᴇsᴛʀᴏ sᴛᴀꜰꜰ ᴛᴇ ᴀᴛᴇɴᴅᴇʀᴀ́ ʟᴏ ᴀɴᴛᴇs ᴘᴏsɪʙʟᴇ.",
+        discord.Color.red(),
         pie=PIE_TICKETS,
     )
     await ctx.send(embed=embed, view=PanelTicketsView())
@@ -622,6 +623,7 @@ async def soporte(ctx):
         await ctx.message.delete()
     except discord.HTTPException:
         pass
+
 
 @bot.command(name="say", aliases=["tts"])
 async def tts_say(ctx, *, texto: str):
