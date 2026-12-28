@@ -45,7 +45,7 @@ PREFIJO_SALA = "🔊│"  # así reconoce el bot las salas temporales
 
 # --- TIPO DE LETRA ---
 # Opciones: mono, sans, negrita, cursiva
-ESTILO_LETRA = os.getenv("ESTILO_LETRA", "mono")
+ESTILO_LETRA = os.getenv("ESTILO_LETRA", "normal")
 ESTILOS = {  # código Unicode de la A, la a y el 0
     "mono": (0x1D670, 0x1D68A, 0x1D7F6),
     "sans": (0x1D5A0, 0x1D5BA, 0x1D7E2),
