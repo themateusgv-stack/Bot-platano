@@ -347,7 +347,7 @@ async def actualizar_contador_voz(guild: discord.Guild):
         humanos = max(0, total - bots)
 
         objetivos = [
-            (CANAL_STATS_TOTAL_ID, f"🔒 Members: {humanos}")
+            (CANAL_STATS_TOTAL_ID, f"👤ᴍɪᴇᴍʙʀᴏꜱ: {humanos}")
         ]
 
         for canal_id, nuevo_nombre in objetivos:
