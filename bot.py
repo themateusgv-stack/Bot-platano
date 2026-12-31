@@ -35,12 +35,14 @@ CANAL_STATS_ID = env_id("CANAL_STATS_ID")
 CANAL_BOOSTS_ID = env_id("CANAL_BOOSTS_ID")
 CANAL_PUBLICIDAD_ID = env_id("CANAL_PUBLICIDAD_ID")
 CANAL_TICKETS_ID = env_id("CANAL_TICKETS_ID")
+CANAL_STATS_TOTAL_ID = int(os.getenv("CANAL_STATS_TOTAL_ID") or 0)
 
 WEB_URL = os.getenv("WEB_URL", "")
 HORAS_PUBLICIDAD = float(os.getenv("HORAS_PUBLICIDAD") or 6)
 MENSAJE_PUBLICIDAD = "🍌 ¡Visita nuestra página web y entérate de todo!"
 PIE_TICKETS = "No abras tickets innecesarios • Máximo 1 ticket por persona"
 
+_stats_lock = asyncio.Lock()
 PREFIJO_SALA = "🔊│"  # así reconoce el bot las salas temporales
 
 # --- TIPO DE LETRA ---
@@ -332,6 +334,40 @@ async def on_voice_state_update(member, before, after):
             view=RenombrarSalaView(),
         )
 
+async def actualizar_contador_voz(guild: discord.Guild):
+    async with _stats_lock:
+        if guild.chunked is False:
+            try:
+                await guild.chunk(cache=True)
+            except discord.HTTPException:
+                pass
+        total = guild.member_count or len(guild.members)
+        bots = sum(1 for m in guild.members if m.bot)
+        humanos = max(0, total - bots)
+
+        objetivos = [
+            (CANAL_STATS_TOTAL_ID, f"🔒 Members: {humanos}")
+        ]
+
+        for canal_id, nuevo_nombre in objetivos:
+            if not canal_id:
+                continue
+            canal = guild.get_channel(canal_id)
+            if isinstance(canal, discord.VoiceChannel) and canal.name != nuevo_nombre:
+                try:
+                    await canal.edit(name= nuevo_nombre, reason = "Contador automático de miembros")
+                except discord.HTTPException as e:
+                    print(f"⚠️ No se pudo renombrar {canal_id}: {e}")
+
+@tasks.loop(minutes=10)
+async def loop_contadores_voz():
+    for guild in bot.guilds:
+        await actualizar_contador_voz(guild)
+
+@loop_contadores_voz.before_loop
+async def antes_contadores_voz():
+    await bot.wait_until_ready()
+    
 # =====================================================================
 # ESTADÍSTICAS
 # Cada entrada/salida se guarda como mensaje en el canal privado, así no
