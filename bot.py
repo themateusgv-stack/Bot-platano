@@ -103,6 +103,7 @@ class PlatanoBot(commands.Bot):
         self.add_view(GestionTicketView())
         self.add_view(RenombrarSalaView())
         publicidad.start()
+        loop_contadores_voz.start()
 
 bot = PlatanoBot(command_prefix="!", intents=intents, help_command=None)
 
